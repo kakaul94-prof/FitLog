@@ -385,3 +385,7 @@ Makefile           # make test, test-api, test-ai, eval-ai-live, canary-prod, te
 ## Notes
 
 FitLog is a personal project, built and maintained solo. The Supabase anon key is safe to expose in the client because access is fully governed by Row-Level Security policies.
+
+## License
+
+Copyright (c) 2026 Karan Kaul. All rights reserved. The code is public for portfolio viewing only and is not open source; see [LICENSE](LICENSE). Third-party material is listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

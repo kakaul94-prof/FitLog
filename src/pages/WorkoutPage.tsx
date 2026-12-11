@@ -1267,7 +1267,8 @@ function SupersetBlock({
     started_at?: string | null
     ended_at?: string | null
   }) => timing.mutate({ workoutId, group, patch })
-  // First weight entered in any member auto-starts the whole block at once.
+  // The first set logged (weight + reps) in any member auto-starts the whole
+  // block at once.
   const maybeAutoStart = () => {
     if (startedAt == null && endedAt == null)
       stamp({ started_at: new Date().toISOString() })
@@ -1477,7 +1478,9 @@ function ExerciseCard({
   const done = ex.ended_at != null
   const stamp = (patch: Partial<WorkoutExercise>) =>
     updateEx.mutate({ id: ex.id, workoutId, ...patch })
-  // First weight entered auto-starts the timer (no need to tap Start). A
+  // The first set logged with both weight and reps auto-starts the timer (no
+  // need to tap Start) — a weight alone doesn't, so typing it in ahead of the
+  // set no longer stamps the start early. A
   // superset member hands this to the block; a standalone stamps its own start.
   // Guarded so it only fires once, and never on an already-done exercise.
   const autoStart =
@@ -1730,7 +1733,7 @@ function ExerciseCard({
             index={i + 1}
             workoutId={workoutId}
             hold={hold}
-            onWeightEntered={autoStart}
+            onSetEntered={autoStart}
             onLogged={markLogged}
             feedback={i === lastDoneIdx}
             hint={done ? undefined : plan?.sug?.sets[i]}
@@ -1929,7 +1932,7 @@ function SetRow({
   index,
   workoutId,
   hold,
-  onWeightEntered,
+  onSetEntered,
   onLogged,
   feedback,
   hint,
@@ -1943,8 +1946,9 @@ function SetRow({
   workoutId: string
   // Hold exercises (stretches, planks) log seconds in place of lb × reps.
   hold: boolean
-  // Auto-start the parent exercise's timer the first time a weight is logged.
-  onWeightEntered: () => void
+  // Auto-start the parent exercise's timer once a set has both weight and reps
+  // (or, for a hold, its seconds).
+  onSetEntered: () => void
   // This row was filled in by hand (vs. arriving prefilled) — tells the parent
   // which set the feedback strip and the coach should follow.
   onLogged: (id: string) => void
@@ -1964,6 +1968,16 @@ function SetRow({
   const del = useDeleteSet()
   const save = (patch: Partial<WorkoutSet>) =>
     update.mutate({ id: set.id, workout_id: workoutId, ...patch })
+  // A box's typed value as a number, or null when blank / not a number.
+  const num = (v: string) => {
+    const n = v ? parseFloat(v) : NaN
+    return Number.isNaN(n) ? null : n
+  }
+  // The exercise's timer starts only once a set has BOTH a weight and reps —
+  // entering the weight alone (e.g. before lifting) doesn't count.
+  const startIfComplete = (w: number | null, r: number | null) => {
+    if (w != null && r != null) onSetEntered()
+  }
   // Pain chip tapped but no site picked yet — the site row is open.
   // null = closed, 'sites' = choosing a site, a site string = that paired
   // joint is chosen and we're asking which side.
@@ -2004,7 +2018,7 @@ function SetRow({
             onBlur={() => {
               const d = secs ? parseFloat(secs) : null
               save({ duration_sec: d })
-              if (d != null && !Number.isNaN(d)) onWeightEntered()
+              if (d != null && !Number.isNaN(d)) onSetEntered()
             }}
           />
         ) : (
@@ -2025,7 +2039,7 @@ function SetRow({
                 const w = weight ? parseFloat(weight) : null
                 save({ weight_lb: w })
                 if (w != null && !Number.isNaN(w)) {
-                  onWeightEntered()
+                  startIfComplete(w, num(reps))
                   onLogged(set.id)
                 }
               }}
@@ -2045,7 +2059,10 @@ function SetRow({
                 rFocus.current = false
                 const r = reps ? parseFloat(reps) : null
                 save({ reps: r })
-                if (r != null && !Number.isNaN(r)) onLogged(set.id)
+                if (r != null && !Number.isNaN(r)) {
+                  startIfComplete(num(weight), r)
+                  onLogged(set.id)
+                }
               }}
             />
           </>
@@ -2061,7 +2078,7 @@ function SetRow({
             // Rating a blank row that has a goal hint accepts the hint — the
             // one-tap way to log a set done exactly as suggested. Boxes you've
             // typed into (even unsaved) are left alone.
-            const fill =
+            const fill: { weight_lb?: number; reps?: number } =
               effort != null && hint && !hold
                 ? {
                     ...(!weight && hint.weightLb != null
@@ -2071,7 +2088,13 @@ function SetRow({
                   }
                 : {}
             save({ effort, ...fill })
-            if ('weight_lb' in fill) onWeightEntered()
+            // Rating a set means it's done: start the timer if the row now
+            // has both a weight and reps (typed or accepted from the hint).
+            if (effort != null && !hold)
+              startIfComplete(
+                fill.weight_lb ?? num(weight),
+                fill.reps ?? num(reps),
+              )
             if (effort != null) onLogged(set.id)
           }}
         >

@@ -1,8 +1,15 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
-import { ingredientServings, recipePerServing } from '@/lib/nutrients'
+import {
+  entryAsIngredient,
+  ingredientNutrients,
+  ingredientServings,
+  recipePerServing,
+  scaleNutrients,
+  sumNutrients,
+} from '@/lib/nutrients'
 import type { ImportedRecipe } from '@/lib/importRecipe'
-import type { Food, RecipeIngredient } from '@/lib/database.types'
+import type { DiaryEntry, Food, RecipeIngredient } from '@/lib/database.types'
 
 /** Recompute a recipe food's per-serving nutrients from its ingredients. */
 async function recompute(recipeFoodId: string) {
@@ -216,6 +223,122 @@ export function useImportRecipe() {
       }
 
       await recompute(recipe.id)
+      return recipe
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['recipes'] })
+      qc.invalidateQueries({ queryKey: ['foods'] })
+    },
+  })
+}
+
+/**
+ * Build a recipe from logged diary entries (diary multi-select → "Save as
+ * recipe"). Each entry becomes an ingredient at the amount eaten: linked to its
+ * library food when that food still gives what was logged, else an ARCHIVED
+ * copy of the entry (kept out of the library, like recipe import) so the recipe
+ * equals what the diary showed. `servings` is how many servings the recipe
+ * makes. The per-serving nutrients are worked out here and saved with the
+ * recipe, so the returned food is safe to log straight away.
+ */
+export function useRecipeFromEntries() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (v: {
+      name: string
+      servings: number
+      entries: DiaryEntry[]
+    }): Promise<Food> => {
+      const foodIds = [
+        ...new Set(
+          v.entries.map((e) => e.food_id).filter((id): id is string => !!id),
+        ),
+      ]
+      let byId = new Map<string, Food>()
+      if (foodIds.length) {
+        const { data, error } = await supabase
+          .from('foods')
+          .select('*')
+          .in('id', foodIds)
+        if (error) throw error
+        byId = new Map(((data ?? []) as Food[]).map((f) => [f.id, f]))
+      }
+      const plan = v.entries.map((e) => {
+        const food = e.food_id ? byId.get(e.food_id) : undefined
+        const ing = entryAsIngredient(e, food)
+        const nutrients =
+          ing.kind === 'link' && food
+            ? ingredientNutrients(food, ing.amount, ing.unit)
+            : scaleNutrients(e.nutrients, e.servings)
+        return { e, ing, nutrients }
+      })
+      const perServing = scaleNutrients(
+        sumNutrients(plan.map((p) => p.nutrients)),
+        1 / (v.servings || 1),
+      )
+
+      const { data: recipeData, error: recipeErr } = await supabase
+        .from('foods')
+        .insert({
+          name: v.name,
+          source: 'recipe',
+          recipe_servings: v.servings,
+          serving_qty: 1,
+          serving_unit: 'serving',
+          nutrients: perServing,
+        })
+        .select('*')
+        .single()
+      if (recipeErr) throw recipeErr
+      const recipe = recipeData as Food
+
+      // The next steps can fail; undo this one (and any copies saved) if they do.
+      let copyIds: string[] = []
+      try {
+        const copies = plan.flatMap(({ e, ing }) =>
+          ing.kind === 'snapshot'
+            ? [
+                {
+                  name: e.food_name,
+                  brand: e.brand,
+                  source: 'manual' as const,
+                  serving_qty: e.serving_qty ?? 1,
+                  serving_unit: e.serving_unit ?? 'serving',
+                  serving_grams: ing.serving_grams,
+                  nutrients: e.nutrients,
+                  archived: true,
+                },
+              ]
+            : [],
+        )
+        if (copies.length) {
+          const { data, error } = await supabase
+            .from('foods')
+            .insert(copies)
+            .select('id')
+          if (error) throw error
+          // Bulk insert returns rows in input order; hand them out in order.
+          copyIds = ((data ?? []) as { id: string }[]).map((r) => r.id)
+          if (copyIds.length !== copies.length)
+            throw new Error('Saving the recipe failed while copying its foods.')
+        }
+        let next = 0
+        const { error: riErr } = await supabase.from('recipe_ingredients').insert(
+          plan.map(({ ing }, idx) => ({
+            recipe_food_id: recipe.id,
+            ingredient_food_id:
+              ing.kind === 'link' ? ing.ingredient_food_id : copyIds[next++],
+            amount: ing.amount,
+            unit: ing.unit,
+            servings: ing.servings,
+            position: idx,
+          })),
+        )
+        if (riErr) throw riErr
+      } catch (e) {
+        await discardPartialRecipe(recipe.id, copyIds)
+        throw e
+      }
       return recipe
     },
     onSuccess: () => {

@@ -326,6 +326,74 @@ export function recipePerServing(
   return scaleNutrients(total, 1 / (yieldServings || 1))
 }
 
+/** How one logged diary entry becomes a recipe ingredient (see entryAsIngredient). */
+export type EntryIngredient =
+  | {
+      kind: 'link'
+      ingredient_food_id: string
+      amount: number
+      unit: string
+      servings: number
+    }
+  | {
+      kind: 'snapshot'
+      amount: number
+      unit: 'base'
+      servings: number
+      /** Gram weight of the snapshot's base serving when its unit is a mass unit. */
+      serving_grams: number | null
+    }
+
+// Nutrients compared to decide whether a library food still gives what was logged.
+const LINK_CHECK_KEYS: NutrientKey[] = ['kcal', 'protein', 'carb', 'fat']
+
+/**
+ * Turn a logged diary entry into a recipe ingredient at the amount eaten.
+ * Links to the entry's library food when that food, at the logged unit, still
+ * gives what was logged, so the recipe editor can re-weigh it in any unit.
+ * Otherwise (a quick add, a food that is gone, or one redefined since) it is a
+ * snapshot of the entry, which the caller saves as an archived food, so the
+ * recipe always matches what the diary showed.
+ */
+export function entryAsIngredient(
+  entry: {
+    servings: number
+    serving_qty: number | null
+    serving_unit: string | null
+    nutrients: Nutrients
+  },
+  food: Food | undefined,
+): EntryIngredient {
+  const amount = entry.servings
+  if (food) {
+    const unit = matchServingUnit(food, entry.serving_qty, entry.serving_unit)
+    if (unit) {
+      const now = ingredientNutrients(food, amount, unit)
+      const same = LINK_CHECK_KEYS.every((k) => {
+        const a = (entry.nutrients[k] ?? 0) * amount
+        const b = now[k] ?? 0
+        return Math.abs(a - b) <= Math.max(1, 0.03 * Math.max(a, b))
+      })
+      if (same)
+        return {
+          kind: 'link',
+          ingredient_food_id: food.id,
+          amount,
+          unit,
+          servings: ingredientServings(food, amount, unit),
+        }
+    }
+  }
+  const g = entry.serving_unit ? massUnitToGrams(entry.serving_unit) : null
+  return {
+    kind: 'snapshot',
+    amount,
+    unit: 'base',
+    servings: amount,
+    serving_grams: g != null && entry.serving_qty ? g * entry.serving_qty : null,
+  }
+}
+
 /**
  * A recipe whose stored per-serving calories differ from its ingredient sum by
  * more than `tolerance` (e.g. a MyFitnessPal panel imported verbatim). Any

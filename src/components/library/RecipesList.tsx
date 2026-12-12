@@ -73,8 +73,9 @@ export function RecipesList() {
         ))}
         {(recipes ?? []).length === 0 && (
           <div className="p-6 text-center text-sm text-muted-foreground">
-            No recipes yet. Import one from a link, or tap + to build one from
-            your foods.
+            No recipes yet. Import one from a link, tap + to build one from
+            your foods, or on the diary long-press an entry → “Select multiple”
+            → “Save as recipe”.
           </div>
         )}
       </Card>

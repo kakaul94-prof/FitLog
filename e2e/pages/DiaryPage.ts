@@ -51,7 +51,7 @@ export class DiaryPage extends BasePage {
   }
 
   /** The bottom bar in selection mode. */
-  selectionAction(name: 'Move' | 'Save as meal' | 'Copy to day' | 'Delete'): Locator {
+  selectionAction(name: 'Move' | 'Save as meal' | 'Save as recipe' | 'Copy to day' | 'Delete'): Locator {
     return this.page.getByRole('button', { name, exact: true })
   }
 

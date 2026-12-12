@@ -15,6 +15,7 @@ import {
   recipePerServing,
   storedPanelDrift,
   recipeServingsPerUnit,
+  entryAsIngredient,
 } from './nutrients'
 import type { Food, Nutrients } from './database.types'
 
@@ -423,5 +424,111 @@ describe('recipeServingsPerUnit', () => {
 
   it('falls back to the base serving for an unknown unit', () => {
     expect(recipeServingsPerUnit(recipe, 'gone')).toBe(1)
+  })
+})
+
+describe('entryAsIngredient', () => {
+  // Oats: base = 1 cup = 100 g, plus a half-cup portion.
+  const oats: Food = {
+    id: 'oats',
+    user_id: 'u1',
+    name: 'Oats',
+    brand: null,
+    source: 'manual',
+    source_id: null,
+    serving_qty: 1,
+    serving_unit: 'cup',
+    serving_grams: 100,
+    recipe_servings: null,
+    nutrients: { kcal: 380, protein: 13, carb: 68, fat: 7 },
+    portions: [{ id: 'p1', label: 'half cup', grams: 50 }],
+    archived: false,
+    created_at: '',
+    updated_at: '',
+  }
+
+  it('links a base-serving entry at the servings eaten', () => {
+    const r = entryAsIngredient(
+      { servings: 1.5, serving_qty: 1, serving_unit: 'cup', nutrients: oats.nutrients },
+      oats,
+    )
+    expect(r).toEqual({
+      kind: 'link',
+      ingredient_food_id: 'oats',
+      amount: 1.5,
+      unit: 'base',
+      servings: 1.5,
+    })
+  })
+
+  it('links a gram-weighed entry in grams', () => {
+    // Logged 80 g: the snapshot is per 1 g.
+    const perG = scaleNutrients(oats.nutrients, 1 / 100)
+    const r = entryAsIngredient(
+      { servings: 80, serving_qty: 1, serving_unit: 'g', nutrients: perG },
+      oats,
+    )
+    expect(r.kind).toBe('link')
+    if (r.kind !== 'link') return
+    expect(r.unit).toBe('g')
+    expect(r.amount).toBe(80)
+    expect(r.servings).toBeCloseTo(0.8)
+  })
+
+  it('links a portion entry by its portion id', () => {
+    const half = scaleNutrients(oats.nutrients, 0.5)
+    const r = entryAsIngredient(
+      { servings: 2, serving_qty: 1, serving_unit: 'half cup', nutrients: half },
+      oats,
+    )
+    expect(r).toMatchObject({ kind: 'link', unit: 'p1', amount: 2, servings: 1 })
+  })
+
+  it('snapshots when the food was redefined since it was logged', () => {
+    const r = entryAsIngredient(
+      { servings: 1, serving_qty: 1, serving_unit: 'cup', nutrients: { kcal: 300, protein: 13, carb: 68, fat: 7 } },
+      oats,
+    )
+    expect(r.kind).toBe('snapshot')
+  })
+
+  it('snapshots when only a macro changed', () => {
+    const r = entryAsIngredient(
+      { servings: 1, serving_qty: 1, serving_unit: 'cup', nutrients: { ...oats.nutrients, protein: 20 } },
+      oats,
+    )
+    expect(r.kind).toBe('snapshot')
+  })
+
+  it('tolerates rounding noise', () => {
+    const r = entryAsIngredient(
+      { servings: 1, serving_qty: 1, serving_unit: 'cup', nutrients: { kcal: 380.4, protein: 13.2, carb: 68, fat: 7 } },
+      oats,
+    )
+    expect(r.kind).toBe('link')
+  })
+
+  it('snapshots a quick add (no food) at its servings', () => {
+    const r = entryAsIngredient(
+      { servings: 1, serving_qty: null, serving_unit: null, nutrients: { kcal: 250 } },
+      undefined,
+    )
+    expect(r).toEqual({ kind: 'snapshot', amount: 1, unit: 'base', servings: 1, serving_grams: null })
+  })
+
+  it('keeps the gram weight of a mass-unit snapshot', () => {
+    const r = entryAsIngredient(
+      { servings: 2, serving_qty: 30, serving_unit: 'g', nutrients: { kcal: 120 } },
+      undefined,
+    )
+    expect(r).toMatchObject({ kind: 'snapshot', amount: 2, serving_grams: 30 })
+  })
+
+  it('snapshots when the logged unit no longer exists on the food', () => {
+    const r = entryAsIngredient(
+      { servings: 1, serving_qty: 1, serving_unit: 'scoop', nutrients: { kcal: 120 } },
+      oats,
+    )
+    expect(r.kind).toBe('snapshot')
   })
 })

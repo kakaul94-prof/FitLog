@@ -25,8 +25,10 @@ import {
   Circle,
   X,
   BookmarkPlus,
+  ChefHat,
   Copy,
   ArrowRightLeft,
+  Minus,
   type LucideIcon,
 } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -44,8 +46,10 @@ import {
   useDeleteDiaryEntries,
   useMoveDiaryEntries,
   useCopyEntriesToDay,
+  useLogFood,
 } from '@/features/diary/useDiary'
 import { useCreateMealFromEntries } from '@/features/meals/useMeals'
+import { useRecipeFromEntries } from '@/features/recipes/useRecipes'
 import {
   useExerciseEntries,
   useDeleteExercise,
@@ -151,6 +155,8 @@ export function DiaryPage() {
   const moveEntries = useMoveDiaryEntries()
   const copyEntries = useCopyEntriesToDay()
   const createMeal = useCreateMealFromEntries()
+  const createRecipe = useRecipeFromEntries()
+  const logFood = useLogFood()
   const [menuEntry, setMenuEntry] = useState<DiaryEntry | null>(null)
   const [menuEx, setMenuEx] = useState<ExerciseEntry | null>(null)
   // Entries pending a meal move (single id or multi-select); `from` = current
@@ -162,8 +168,12 @@ export function DiaryPage() {
   // Multi-select mode (food entries only).
   const [selectMode, setSelectMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
-  const [action, setAction] = useState<null | 'meal' | 'copy'>(null)
+  const [action, setAction] = useState<null | 'meal' | 'recipe' | 'copy'>(null)
   const [mealName, setMealName] = useState('')
+  // "Save as recipe" sheet: how many servings the picked foods make, and
+  // whether to swap the picked entries for the recipe on the diary.
+  const [recipeServings, setRecipeServings] = useState(1)
+  const [swapForRecipe, setSwapForRecipe] = useState(false)
   const [copyDate, setCopyDate] = useState(date)
 
   // Change the day with a directional slide animation. `dir` = 1 → the new
@@ -241,6 +251,9 @@ export function DiaryPage() {
     setSelectedIds(new Set())
     setAction(null)
     setMealName('')
+    setRecipeServings(1)
+    setSwapForRecipe(false)
+    createRecipe.reset()
   }
   const toggleId = (id: string) =>
     setSelectedIds((prev) => {
@@ -260,6 +273,45 @@ export function DiaryPage() {
     if (!name || selectedEntries.length === 0) return
     await createMeal.mutateAsync({ name, entries: selectedEntries })
     exitSelect()
+  }
+
+  // The name shares the meal sheet's field (only one sheet is open at a time).
+  const doSaveRecipe = async () => {
+    const name = mealName.trim()
+    const picked = selectedEntries
+    if (!name || picked.length === 0) return
+    let recipe
+    try {
+      recipe = await createRecipe.mutateAsync({
+        name,
+        servings: recipeServings,
+        entries: picked,
+      })
+    } catch {
+      return // the sheet shows the error; nothing was saved
+    }
+    // Close the sheet first, so a second tap can't save the recipe again while
+    // the swap is still running.
+    const swap = swapForRecipe
+    exitSelect()
+    nav(`/recipes/${recipe.id}`)
+    if (!swap) return
+    // The picked foods ARE the whole recipe, so log all its servings: the day's
+    // totals stay the same. The picks go only once the recipe is logged, so a
+    // failure can never lose them.
+    try {
+      await logFood.mutateAsync({
+        entry_date: picked[0].entry_date,
+        meal: picked[0].meal,
+        food: recipe,
+        servings: recipeServings,
+      })
+      await delEntries.mutateAsync(picked.map((e) => e.id))
+    } catch {
+      alert(
+        'Recipe saved, but swapping the diary entries didn’t finish. Check that day’s diary.',
+      )
+    }
   }
 
   const doCopy = async () => {
@@ -567,7 +619,7 @@ export function DiaryPage() {
 
       {selectMode && (
         <div className="fixed bottom-0 left-1/2 z-50 w-full max-w-md -translate-x-1/2 border-t border-border bg-card p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))]">
-          <div className="grid grid-cols-4 gap-1">
+          <div className="grid grid-cols-5 gap-1">
             <SelectAction
               icon={ArrowRightLeft}
               label="Move"
@@ -578,6 +630,12 @@ export function DiaryPage() {
               icon={BookmarkPlus}
               label="Save as meal"
               onClick={() => setAction('meal')}
+              disabled={count === 0}
+            />
+            <SelectAction
+              icon={ChefHat}
+              label="Save as recipe"
+              onClick={() => setAction('recipe')}
               disabled={count === 0}
             />
             <SelectAction
@@ -680,6 +738,105 @@ export function DiaryPage() {
           document.body,
         )}
 
+      {action === 'recipe' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex flex-col justify-end bg-black/40"
+            onClick={() => !createRecipe.isPending && setAction(null)}
+          >
+            <div
+              className="mx-auto w-full max-w-md p-3"
+              onClick={(ev) => ev.stopPropagation()}
+            >
+              <Card className="overflow-hidden">
+                <div className="border-b border-border p-3 text-center text-sm font-medium">
+                  Save as recipe
+                </div>
+                <div className="space-y-3 p-4">
+                  <p className="text-xs text-muted-foreground">
+                    {count} {count === 1 ? 'item' : 'items'} from{' '}
+                    {dateLabel(date)}
+                  </p>
+                  <Input
+                    autoFocus
+                    placeholder="Recipe name (e.g. Protein oats)"
+                    value={mealName}
+                    onChange={(e) => setMealName(e.target.value)}
+                  />
+                  <div className="flex items-center justify-between text-sm">
+                    <span>Makes</span>
+                    <span className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        aria-label="Fewer servings"
+                        disabled={recipeServings <= 1}
+                        onClick={() => setRecipeServings((n) => Math.max(1, n - 1))}
+                        className="rounded-md border border-border p-1.5 active:bg-accent disabled:opacity-40"
+                      >
+                        <Minus className="h-4 w-4" />
+                      </button>
+                      <span className="w-5 text-center font-medium tabular-nums">
+                        {recipeServings}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="More servings"
+                        disabled={recipeServings >= 50}
+                        onClick={() => setRecipeServings((n) => Math.min(50, n + 1))}
+                        className="rounded-md border border-border p-1.5 active:bg-accent disabled:opacity-40"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
+                      <span className="w-14 text-muted-foreground">
+                        {recipeServings === 1 ? 'serving' : 'servings'}
+                      </span>
+                    </span>
+                  </div>
+                  <RecipePreview
+                    entries={selectedEntries}
+                    servings={recipeServings}
+                  />
+                  <label className="flex items-start gap-2 text-xs text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 accent-[var(--primary)]"
+                      checked={swapForRecipe}
+                      onChange={(e) => setSwapForRecipe(e.target.checked)}
+                    />
+                    <span>
+                      Swap {count === 1 ? 'this entry' : `these ${count} entries`}{' '}
+                      for the recipe ({recipeServings}{' '}
+                      {recipeServings === 1 ? 'serving' : 'servings'}) — your
+                      totals stay the same
+                    </span>
+                  </label>
+                  {createRecipe.isError && (
+                    <p className="text-xs text-destructive">
+                      Couldn’t save the recipe. Check your connection and try
+                      again.
+                    </p>
+                  )}
+                  <Button
+                    className="w-full"
+                    disabled={!mealName.trim() || createRecipe.isPending}
+                    onClick={doSaveRecipe}
+                  >
+                    {createRecipe.isPending ? 'Saving…' : 'Save recipe'}
+                  </Button>
+                </div>
+              </Card>
+              <button
+                onClick={() => setAction(null)}
+                disabled={createRecipe.isPending}
+                className="mt-2 w-full rounded-xl bg-card p-4 text-sm font-medium active:bg-accent disabled:opacity-40"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )}
+
       {action === 'copy' &&
         createPortal(
           <div
@@ -763,6 +920,54 @@ export function DiaryPage() {
           </div>,
           document.body,
         )}
+    </div>
+  )
+}
+
+/** A logged amount as text: "80 g", "1.5 cup", "2 × 30 g"; '' for a quick add. */
+function amountText(e: DiaryEntry): string {
+  if (!e.serving_unit) return ''
+  const n = String(Math.round(e.servings * 100) / 100)
+  const qty = e.serving_qty ?? 1
+  return qty === 1 ? `${n} ${e.serving_unit}` : `${n} × ${qty} ${e.serving_unit}`
+}
+
+/** The "Save as recipe" sheet's ingredient list + per-serving totals. */
+function RecipePreview({
+  entries,
+  servings,
+}: {
+  entries: DiaryEntry[]
+  servings: number
+}) {
+  const per = scaleNutrients(
+    sumNutrients(entries.map((e) => scaleNutrients(e.nutrients, e.servings))),
+    1 / servings,
+  )
+  const g = (k: 'protein' | 'carb' | 'fat') => Math.round(per[k] ?? 0)
+  return (
+    <div className="rounded-lg border border-border text-xs">
+      <div className="max-h-40 overflow-y-auto">
+        {entries.map((e) => (
+          <div key={e.id} className="flex justify-between gap-2 px-3 py-1.5">
+            <span className="min-w-0 truncate">
+              {e.food_name}
+              {amountText(e) && (
+                <span className="text-muted-foreground"> · {amountText(e)}</span>
+              )}
+            </span>
+            <span className="shrink-0 tabular-nums">
+              {Math.round((e.nutrients.kcal ?? 0) * e.servings)}
+            </span>
+          </div>
+        ))}
+      </div>
+      <div className="flex justify-between gap-2 border-t border-border px-3 py-1.5 font-medium">
+        <span>Per serving</span>
+        <span className="tabular-nums">
+          {Math.round(per.kcal ?? 0)} cal · {g('protein')}P {g('carb')}C {g('fat')}F
+        </span>
+      </div>
     </div>
   )
 }
@@ -878,7 +1083,7 @@ function SelectAction({
       onClick={onClick}
       disabled={disabled}
       className={cn(
-        'flex flex-col items-center gap-1 rounded-lg py-2 text-xs font-medium active:bg-accent disabled:opacity-40',
+        'flex flex-col items-center gap-1 rounded-lg py-2 text-center text-xs leading-tight font-medium active:bg-accent disabled:opacity-40',
         destructive ? 'text-destructive' : 'text-foreground',
       )}
     >

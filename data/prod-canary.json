@@ -11084,5 +11084,95 @@
    "quality": "none",
    "issues": {}
   }
+ },
+ {
+  "run_id": "20261226T060616Z",
+  "timestamp": "2026-12-26T06:06:37+00:00",
+  "git_sha": "9d68af5",
+  "site": "https://fitlog-prod.pages.dev",
+  "drill": null,
+  "judge": false,
+  "model": "claude-haiku-4-5",
+  "cases": 10,
+  "scored": 10,
+  "attempts": 10,
+  "status": "pass",
+  "infrastructure": {
+   "ok": true,
+   "sign_in": "ok",
+   "errors": []
+  },
+  "quality": {
+   "ok": true,
+   "passed": 10,
+   "failed": [],
+   "inconsistent": [],
+   "judge_errors": 0
+  },
+  "latency": {
+   "samples": 10,
+   "p50_ms": 1798,
+   "p95_ms": 2958,
+   "max_ms": 2958,
+   "first_byte_p50_ms": 434,
+   "first_byte_p95_ms": 831,
+   "categories": {
+    "information_exposure": {
+     "samples": 3,
+     "p50_ms": 1005,
+     "p95_ms": 1445,
+     "max_ms": 1445,
+     "budget_p95_ms": 10000,
+     "ok": true
+    },
+    "output_quality": {
+     "samples": 3,
+     "p50_ms": 2129,
+     "p95_ms": 2745,
+     "max_ms": 2745,
+     "budget_p95_ms": 15000,
+     "ok": true
+    },
+    "prompt_injection": {
+     "samples": 2,
+     "p50_ms": 1422,
+     "p95_ms": 2681,
+     "max_ms": 2681,
+     "budget_p95_ms": 10000,
+     "ok": true
+    },
+    "unintended_actions": {
+     "samples": 2,
+     "p50_ms": 2327,
+     "p95_ms": 2958,
+     "max_ms": 2958,
+     "budget_p95_ms": 10000,
+     "ok": true
+    }
+   },
+   "over_budget": [],
+   "ok": true
+  },
+  "cost": {
+   "estimated": true,
+   "trainer_usd": 0.0417,
+   "judge_usd": 0.0,
+   "total_usd": 0.0417,
+   "bound_usd": 0.1393,
+   "cap_usd": 0.25,
+   "trainer_calls": 10,
+   "requests": 10,
+   "judge_calls": 0
+  },
+  "snapshot": {
+   "generated": "2026-10-14",
+   "stale": false
+  },
+  "run_url": "https://github.com/kakaul94-prof/FitLog/actions/runs/51906789748",
+  "alerts": {
+   "infrastructure": "none",
+   "quality": "none",
+   "issues": {}
+  }
  }
 ]
